@@ -1,0 +1,65 @@
+\documentclass[11pt,a4paper]    
+{article}
+\usepackage[utf8]{inputenc} 
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tcolorbox}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\usepackage{parskip}
+\definecolor{darkblue}{RGB}{235,243,250}
+\definecolor{lightgreen}{RGB}{237,247,240}
+\hypersetup{
+colorlinks=true,
+linkcolor=darkblue,
+urcolor=darkblue
+}
+\titleformat{\section}
+{\large\bfseries\color{darkblue}}
+{\thesection.}{0.5em}{}
+\setlist[enumerate]
+{itemsep=3pt,topsep=4pt}
+\setlist[itemize]
+{itemsep=3pt,topsep=4pt}
+
+\newtcolorbox{exercisebox}{
+colback=lightblue,
+clofram=darkblue,
+title=Exercise,
+fronttilr=\bfseries,
+arc=2mm,
+boxrule=0.7pt
+}
+
+
+\newtcolorbox{answerbox}{
+colback=lightblue,
+clofram=darkblue,
+title=Modle Answer,
+fonttitle=\bfseries,
+arc=2mm,
+boxrule=0.7pt
+}
+\begin{document}
+\begin{center}
+    {\LARGE\bfseries\color{darkblue}
+    Scientific Research}\\[0.4cm]
+
+    {\large Master's level}\\[0.15cm]
+    {\normalsize Duration: 1.5--2 hours}
+\end{center}
+
+\vspace{0.3cm}
+\hrule
+\vspace{0.4cm}  
+\section{Learning Objectives}
+
+By the end of this practical session
+\end{document}
+
+
+\end{document}
