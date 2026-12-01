@@ -1,0 +1,385 @@
+\documentclass[12pt,a4paper]{article}
+
+% ---------- Packages (same base as the TP1 reference) ----------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{geometry}
+\usepackage{booktabs}
+\geometry{margin=2.5cm}
+
+% ---------- Additional packages ----------
+\usepackage{graphicx}
+\usepackage{amsmath, amssymb}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{setspace}
+\usepackage[hidelinks]{hyperref}
+\onehalfspacing
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6em}
+\setlength{\emergencystretch}{3em}
+
+% ---------- Title ----------
+\title{Texture-Based Classification of Hot-Rolled Steel Surface Defects:\\
+A Controlled Comparison of Handcrafted-Feature Machine Learning\\
+and Transfer Learning with ResNet50}
+\author{Student Name\\
+\small Department, Institution\\
+\small \texttt{email@institution.edu}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+% =====================================================
+\begin{abstract}
+Surface defects on hot-rolled steel strips often appear as local texture alterations, which makes defect recognition a texture classification problem. Handcrafted descriptors combined with conventional classifiers and fine-tuned convolutional neural networks are both used for this task, but their relative performance depends on preprocessing, data size, and evaluation protocol. This study compares both families under a single protocol on a six-class subset of the NEU surface defect database (1\,200 grayscale images, stratified 80/20 split). Local binary pattern and gray-level co-occurrence matrix features were classified with a support vector machine (SVM), k-nearest neighbors (k-NN), and a random forest (RF), and an ImageNet-pretrained ResNet50 was adapted by transfer learning. The effect of a preprocessing pipeline (histogram equalization, Gaussian smoothing, normalization) was also examined. On the 240 test images, the SVM reached an accuracy of 0.971 without preprocessing and 0.942 with it, the RF and k-NN reached 0.888 and 0.875, and the ResNet50 with a frozen backbone reached 0.988. The 95\% confidence intervals of the two best models overlap, so no model can be declared superior on this test set. The data-augmentation experiment produced an invalid result caused by an implementation fault, which is documented and diagnosed. The study provides a reproducible baseline and identifies the evaluation changes required for firmer conclusions.
+\end{abstract}
+
+\noindent\textbf{Keywords:} texture classification, surface defects, local binary patterns, gray-level co-occurrence matrix, transfer learning, ResNet50, data augmentation.
+
+% =====================================================
+\section{Introduction}
+\label{sec:introduction}
+
+Texture describes the spatial organization of intensity variations in an image and provides discriminative information for many inspection tasks \cite{haralick1973,ojala2002}. In industrial quality control, defects on manufactured materials such as hot-rolled steel strips frequently appear as local texture alterations rather than as objects with well-defined shapes \cite{song2013}. The recognition of defect categories from images can therefore be formulated as a texture classification problem, and automated recognition may reduce the amount of manual visual examination required.
+
+Two methodological families are commonly applied to this problem. The first relies on handcrafted texture descriptors, such as local binary patterns (LBP) \cite{ojala2002} and statistics derived from the gray-level co-occurrence matrix (GLCM) \cite{haralick1973}, combined with conventional classifiers such as support vector machines (SVM) \cite{cortes1995}, k-nearest neighbors (k-NN) \cite{cover1967}, or random forests (RF) \cite{breiman2001}. These pipelines have a low computational cost and use interpretable features, but their performance depends on the choice of descriptors and parameters. The second family relies on convolutional neural networks (CNNs), which learn representations directly from images \cite{he2016}. When the amount of labeled data is limited, transfer learning from a network pretrained on a large dataset such as ImageNet \cite{deng2009} is a common strategy \cite{yosinski2014}, and it is often combined with data augmentation \cite{shorten2019}.
+
+The relative performance of these two families on a given small texture dataset is not obvious a priori. It depends on preprocessing, on the amount of training data, and on the evaluation protocol. Results reported in separate studies can be difficult to compare when data splits, preprocessing, and metrics differ. Moreover, the contribution of a preprocessing stage intended to enhance contrast and attenuate noise is not always isolated by evaluating the same classifier with and without it. % TODO: support this statement with citations from your own literature matrix.
+This constitutes an evaluation gap: a controlled comparison under a single dataset, a single split, and a single set of metrics is required before the two families can be compared meaningfully.
+
+This study addresses the following research questions:
+\begin{itemize}[leftmargin=*]
+    \item \textbf{RQ1:} How accurately can LBP and GLCM features, combined with SVM, k-NN, and RF classifiers, discriminate six categories of hot-rolled steel surface defects?
+    \item \textbf{RQ2:} Does a preprocessing pipeline composed of histogram equalization, Gaussian smoothing, and min-max normalization change the performance of these classifiers?
+    \item \textbf{RQ3:} How does an ImageNet-pretrained ResNet50 adapted by transfer learning compare with the handcrafted-feature pipelines on the same data split?
+    \item \textbf{RQ4:} What is the effect of classical data augmentation on the performance of the ResNet50?
+\end{itemize}
+
+The general objective is to compare handcrafted-feature machine learning and transfer learning under a unified and reproducible experimental protocol. The specific objectives are: (i) to extract LBP and GLCM descriptors and evaluate three classifiers (RQ1); (ii) to evaluate the SVM with and without the preprocessing pipeline (RQ2); (iii) to fine-tune a ResNet50 and evaluate it on the same test set (RQ3); and (iv) to compare the ResNet50 trained with and without augmentation (RQ4).
+
+The experiments use 1\,200 grayscale images from six defect classes of the NEU surface defect database. All models share the same stratified training/test split and the same random seed. Performance is assessed with accuracy, per-class precision, recall and F1-score, confusion matrices, and the macro-averaged area under the ROC curve (AUC), and the uncertainty caused by the finite test set is quantified with confidence intervals.
+
+The main contributions of this work are as follows:
+\begin{enumerate}[label=(\arabic*), leftmargin=*]
+    \item A reproducible pipeline covering preprocessing, handcrafted feature extraction, classical classification, and transfer learning on a common data split.
+    \item A controlled comparison of the two families, accompanied by confidence intervals that make the uncertainty of small-test-set results explicit.
+    \item An empirical measurement of the effect of the preprocessing pipeline on the SVM classifier.
+    \item The documentation and diagnosis of a failure in the augmentation experiment, in which the brightness option of the Keras \texttt{ImageDataGenerator} converts images scaled to $[0,1]$ into blank images. This is a practical pitfall for similar pipelines.
+\end{enumerate}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews the relevant background. Section~\ref{sec:methods} describes the dataset, the preprocessing, the feature extraction, the classifiers, the network, and the evaluation protocol. Section~\ref{sec:results} reports the results without interpretation. Section~\ref{sec:discussion} interprets the results, discusses limitations, and describes the augmentation failure. Section~\ref{sec:conclusion} concludes and proposes future work.
+
+% =====================================================
+\section{Background and Related Work}
+\label{sec:related}
+
+\subsection{Handcrafted Texture Descriptors}
+Haralick et al.\ proposed statistical features computed from gray-level co-occurrence matrices, which describe how often pairs of pixel intensities occur at a given distance and orientation \cite{haralick1973}. Ojala et al.\ introduced multiresolution, gray-scale and rotation-invariant LBP, in which the local neighborhood of each pixel is encoded as a binary pattern and the image is summarized by a histogram of pattern occurrences \cite{ojala2002}. The two descriptors capture complementary information: LBP encodes micro-structure in a local neighborhood, whereas GLCM statistics summarize second-order intensity relationships. Their combination with a conventional classifier produces a compact pipeline whose feature dimension is small relative to the pixel dimension.
+
+\subsection{Deep and Transfer Learning}
+Residual networks facilitate the training of deep architectures through shortcut connections \cite{he2016}. When trained on ImageNet \cite{deng2009}, their intermediate representations can be reused on other tasks, and the transferability of features is known to decrease as the layers become more task-specific \cite{yosinski2014}. This property motivates the two-stage procedure applied in this study: the pretrained backbone is first frozen while a new classification head is trained, and the last convolutional block may then be unfrozen at a low learning rate.
+
+\subsection{Data Augmentation}
+Data augmentation increases the effective diversity of the training set by applying label-preserving transformations \cite{shorten2019}. Because each transformation is applied to the pixel array, its behavior depends on the value range and data type of the images. This dependency is relevant to the augmentation failure reported in Section~\ref{sec:discussion}.
+
+\subsection{Evaluation Practice}
+When a test set is small, a single accuracy value carries substantial uncertainty, and an interval estimate is more informative \cite{wilson1927}. In addition, when the test set is also used to select models or training stopping points, the reported performance is optimistically biased \cite{cawley2010}. These two considerations are applied in the analysis of the results. % TODO: add a literature matrix on NEU-DET defect classification (handcrafted and deep methods) to justify the research position.
+
+% =====================================================
+\section{Methodology}
+\label{sec:methods}
+
+\subsection{Dataset}
+The experiments use the NEU surface defect database \cite{song2013}, which contains grayscale images of six defect categories of hot-rolled steel strips: \texttt{crazing}, \texttt{inclusion}, \texttt{patches}, \texttt{pitted\_surface}, \texttt{rolled-in\_scale}, and \texttt{scratches}. Images were read from the training partition of the dataset distribution, and at most 200 images per class were selected after random shuffling, which gave 1\,200 images. Each image was converted to grayscale when necessary and resized to $128 \times 128$ pixels with anti-aliasing. The 1\,200 images were divided into 960 training and 240 test images with a stratified 80/20 split (random seed 42), so that each class contributed 40 images to the test set. The same split was used for all models. The Describable Textures Dataset \cite{cimpoi2014} was downloaded in the notebook but was not used in any experiment.
+
+\subsection{Preprocessing}
+Each image was processed in three successive steps: (1) histogram equalization to improve contrast \cite{gonzalez2018}; (2) Gaussian smoothing with $\sigma = 0.8$ to attenuate noise; and (3) min-max normalization to the interval $[0,1]$. Both the raw images ($X_{\text{raw}}$) and the preprocessed images ($X_{\text{proc}}$) were retained so that the effect of the pipeline could be evaluated. Figure~\ref{fig:preprocessing} shows examples. The pipeline operates on each image independently and does not fit statistics on the data, so it cannot transfer information from the test set to the training set.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_preprocessing.png}
+\caption{Examples of raw images (top row) and the corresponding preprocessed images (bottom row) obtained after histogram equalization, Gaussian smoothing, and min-max normalization.}
+\label{fig:preprocessing}
+\end{figure}
+
+\subsection{Handcrafted Features}
+Two descriptors were extracted from each $128 \times 128$ image after conversion to 8-bit integers.
+\begin{itemize}[leftmargin=*]
+    \item \textbf{LBP:} uniform patterns with radius $R = 3$ and $P = 24$ sampling points, summarized by a normalized histogram of $P+2 = 26$ bins.
+    \item \textbf{GLCM:} symmetric and normalized co-occurrence matrices with 256 gray levels, computed for the distances $\{1, 3\}$ and the angles $\{0^\circ, 45^\circ, 90^\circ, 135^\circ\}$. Five properties (contrast, dissimilarity, homogeneity, energy, and correlation) were computed for each combination, which gave 40 values.
+\end{itemize}
+The two vectors were concatenated into a 66-dimensional descriptor per image.
+
+\subsection{Classical Classifiers}
+Three classifiers were trained on the descriptors. The SVM used a radial basis function kernel with $C = 10$ and the \texttt{gamma='scale'} setting. The k-NN used $k = 5$ with the Euclidean distance. The RF used 200 trees. The features were standardized with a scaler fitted on the training set only. The SVM was evaluated on raw and preprocessed images, whereas k-NN and RF were evaluated on preprocessed images only. The hyperparameters were fixed in advance and were not tuned.
+
+\subsection{Transfer Learning with ResNet50}
+The preprocessed $128 \times 128$ images were resized to $224 \times 224$ and replicated across three channels to match the input of a ResNet50 pretrained on ImageNet. The classification head consisted of global average pooling, a dense layer with 256 ReLU units, a dropout layer (rate 0.4), and a six-unit softmax layer. The model has 24\,113\,798 parameters, of which 526\,086 are trainable when the backbone is frozen. Training used the Adam optimizer \cite{kingma2015}, the categorical cross-entropy loss, and a batch size of 32. Two phases were defined:
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Phase 1 (frozen backbone):} learning rate $10^{-3}$, at most 15 epochs.
+    \item \textbf{Phase 2 (fine-tuning):} the backbone was unfrozen from the layer \texttt{conv5\_\allowbreak block1\_\allowbreak 0\_\allowbreak conv} onward, with a learning rate of $10^{-5}$ and at most 20 epochs.
+\end{itemize}
+Early stopping monitored the validation accuracy (patience 5, best weights restored), and the learning rate was halved when the validation loss did not improve for three epochs (minimum $10^{-6}$). The test images were used as the validation data in both phases (see Section~\ref{sec:limitations}).
+
+\subsection{Augmentation Experiment}
+Two ResNet50 configurations were compared. The \emph{non-augmented} configuration was trained for Phase 1 only, with no transformation of the training images. The \emph{augmented} configuration was trained with Phase 1 followed by Phase 2, using random rotations (up to $20^\circ$), horizontal and vertical shifts (0.15), shear (0.1), zoom (0.15), horizontal and vertical flips, a brightness factor in $[0.8, 1.2]$, and reflective filling. The two configurations therefore differ both in augmentation and in the training schedule.
+
+\subsection{Evaluation Protocol}
+All models were evaluated on the 240 held-out test images. The metrics were accuracy, per-class precision, recall and F1-score, confusion matrices, and the one-vs-rest macro-averaged ROC AUC \cite{fawcett2006}. In addition, 95\% Wilson score intervals \cite{wilson1927} were computed post hoc from each accuracy and the test size $n = 240$; they were not part of the original notebook. The experiments used TensorFlow 2.19.0 \cite{abadi2016}, scikit-learn \cite{pedregosa2011}, and scikit-image \cite{vanderwalt2014} with a GPU runtime. The random seed was set to 42 for Python, NumPy, and TensorFlow.
+
+% =====================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Handcrafted Features with Classical Classifiers}
+Table~\ref{tab:summary} summarizes the test accuracy of all models. The SVM reached an accuracy of 0.9708 (233 of 240 images) on raw images and 0.9417 (226 images) on preprocessed images. On preprocessed images, the RF reached 0.8875 (213 images) and the k-NN reached 0.8750 (210 images). The macro-averaged AUC of the SVM on preprocessed images was 0.9962.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llcccc}
+\toprule
+Model & Input / preprocessing & Accuracy & Correct & 95\% CI & Macro AUC \\
+\midrule
+SVM (RBF) & LBP+GLCM, raw & 0.9708 & 233 & [0.941, 0.986] & -- \\
+SVM (RBF) & LBP+GLCM, preprocessed & 0.9417 & 226 & [0.904, 0.965] & 0.9962 \\
+k-NN ($k=5$) & LBP+GLCM, preprocessed & 0.8750 & 210 & [0.827, 0.911] & -- \\
+RF (200 trees) & LBP+GLCM, preprocessed & 0.8875 & 213 & [0.841, 0.922] & -- \\
+ResNet50 (no aug.) & Image, preprocessed & 0.9875 & 237 & [0.964, 0.996] & -- \\
+ResNet50 (aug.)$^{\dagger}$ & Image, preprocessed & 0.1792 & 43 & [0.136, 0.233] & 0.6016 \\
+\bottomrule
+\end{tabular}
+\caption{Test accuracy on the 240 held-out images (40 per class). CI: Wilson 95\% confidence interval computed from accuracy and $n=240$. A dash indicates that the metric was not computed. $^{\dagger}$Invalid run, see Section~\ref{sec:augmentation_failure}.}
+\label{tab:summary}
+\end{table}
+
+Table~\ref{tab:perclass} reports the per-class metrics of the SVM on preprocessed images. Two classes (\texttt{crazing} and \texttt{rolled-in\_scale}) were classified without error. The lowest precision was observed for \texttt{inclusion} (0.81), and the lowest recall was observed for \texttt{scratches} (0.85). The confusion matrix (Figure~\ref{fig:cm}) shows that 5 of the 6 misclassified \texttt{scratches} images and 3 of the 4 misclassified \texttt{pitted\_surface} images were assigned to \texttt{inclusion}.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lcccc}
+\toprule
+Class & Precision & Recall & F1-score & Support \\
+\midrule
+\texttt{crazing} & 1.00 & 1.00 & 1.00 & 40 \\
+\texttt{inclusion} & 0.81 & 0.95 & 0.87 & 40 \\
+\texttt{patches} & 0.95 & 0.95 & 0.95 & 40 \\
+\texttt{pitted\_surface} & 0.95 & 0.90 & 0.92 & 40 \\
+\texttt{rolled-in\_scale} & 1.00 & 1.00 & 1.00 & 40 \\
+\texttt{scratches} & 0.97 & 0.85 & 0.91 & 40 \\
+\midrule
+Macro average & 0.95 & 0.94 & 0.94 & 240 \\
+\bottomrule
+\end{tabular}
+\caption{Per-class metrics of the SVM on preprocessed images (overall accuracy 0.9417).}
+\label{tab:perclass}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{figures/fig_cm_svm.png}
+\caption{Confusion matrix of the SVM (LBP+GLCM) on preprocessed test images. Rows are true classes and columns are predicted classes.}
+\label{fig:cm}
+\end{figure}
+
+\subsection{Effect of Preprocessing on the SVM}
+Preprocessing changed the SVM accuracy from 0.9708 to 0.9417, which corresponds to a decrease of 2.91 percentage points (7 images out of 240). The 95\% confidence intervals of the two configurations overlap (Table~\ref{tab:summary}).
+
+\subsection{ResNet50 without Augmentation}
+The non-augmented ResNet50 obtained a validation (test-set) accuracy of 0.9625 after the first epoch, and the best value of 0.9875 was reached at epoch 5. Early stopping ended Phase 1 at epoch 10, and the weights of the best epoch were restored. The training accuracy increased from 0.851 at epoch 1 to 0.999 at epoch 9. The final test accuracy was 0.9875 (237 of 240 images). Per-class metrics and the AUC were not recorded for this configuration.
+
+\subsection{Augmented ResNet50}
+\label{sec:augmentation_results}
+The augmented configuration did not converge. During Phase 1 (9 epochs), the training accuracy remained between 0.139 and 0.190 and the validation accuracy between 0.167 and 0.188. During Phase 2 (5 epochs), the training accuracy remained between 0.165 and 0.210 and the validation accuracy between 0.167 and 0.179, while the validation loss increased from 7.4 to 12.6. The final test accuracy was 0.1792, close to the value expected for random assignment among six balanced classes ($1/6 = 0.167$), and the macro AUC was 0.6016. The model assigned nearly all test images to \texttt{patches} (recall 1.00, precision 0.18). The result of this configuration was therefore not interpretable as an effect of augmentation, and its cause is analyzed in Section~\ref{sec:augmentation_failure}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/fig_comparison.pdf}
+\caption{Test accuracy of the valid configurations with 95\% Wilson confidence intervals ($n=240$). The invalid augmented ResNet50 run is excluded, and the vertical axis starts at 0.80.}
+\label{fig:comparison}
+\end{figure}
+
+% =====================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Interpretation of the Main Findings}
+Under the evaluated conditions, both the SVM on handcrafted features and the ResNet50 with a frozen backbone achieved accuracies above 0.94 on the six-class problem, whereas k-NN and RF reached lower values (0.875 and 0.888). The ResNet50 obtained the highest nominal accuracy (0.9875), but its advantage over the SVM on raw images corresponds to four images (237 versus 233), and the confidence intervals of the two models overlap (Figure~\ref{fig:comparison}). These results therefore suggest that a compact handcrafted pipeline can be competitive with a pretrained CNN on this subset, but they do not establish a ranking. This interpretation is also limited by the use of the test set for epoch selection in the CNN (Section~\ref{sec:limitations}), which can only favor the CNN.
+
+The preprocessing pipeline did not improve the SVM; it was associated with a lower accuracy. The overlap of the confidence intervals indicates that the difference may be due to the finite test set. If the difference is real, two explanations are plausible and were not tested: Gaussian smoothing may attenuate the fine-scale micro-structure that LBP (radius 3) and GLCM (distance 1) encode, and histogram equalization may amplify noise in low-contrast images. An ablation of each preprocessing step would be required to separate these effects.
+
+The confusions of the SVM involved mainly the classes \texttt{inclusion}, \texttt{scratches}, and \texttt{pitted\_surface}. A possible explanation is that these classes share similar local intensity statistics, which would limit the discriminative power of the descriptors; this was not verified by visual inspection of the misclassified images. A direct comparison with published results on this database is outside the scope of this study, because splits, subsets, and preprocessing differ across studies. % TODO: compare with the NEU-DET studies selected in the literature matrix.
+
+\subsection{Diagnosis of the Augmentation Failure}
+\label{sec:augmentation_failure}
+Two observations indicate that the poor performance of the augmented configuration was not caused by augmentation itself. First, the \emph{training} accuracy stayed near chance level, which means that the network could not learn from its training data; overfitting or a distribution shift between training and test sets would instead produce a high training accuracy. Second, the non-augmented model, built with the same architecture and optimizer, reached a training accuracy of 0.851 after one epoch.
+
+The configuration included a \texttt{brightness\_range} option. To test whether this option alters the images, a synthetic batch of eight $224 \times 224 \times 3$ images with values in $[0,1]$ (mean 0.500, standard deviation 0.198) was passed through the same generator settings (TensorFlow 2.21.0). With the brightness option, every augmented image was constant (mean 0, standard deviation 0, a single unique value). Without the brightness option, the augmented images preserved their statistics (mean 0.500, standard deviation 0.132, more than $3.9 \times 10^5$ distinct values). The brightness transformation of this generator therefore appears to quantize images to 8-bit integers without rescaling, so that data in $[0,1]$ collapse to zero. The network was thus trained on blank images and evaluated on real images, which is consistent with the chance-level accuracy and the single-class predictions. This explanation was verified on synthetic data and in the same library family, but the original run was not repeated with a corrected configuration.
+
+Consequently, RQ4 could not be answered by this study. Two corrections are needed before the experiment is repeated: the brightness option must be removed or the images must be provided in the $[0,255]$ range (with the internal rescaling of the model adapted accordingly), and the augmented and non-augmented configurations must use the same training schedule.
+
+\subsection{Limitations}
+\label{sec:limitations}
+The conclusions are bounded by the following factors.
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Single split and seed.} All results derive from one stratified split. Variability due to the split and to the initialization of the network was not measured.
+    \item \textbf{Small test set.} With 240 test images, one image corresponds to 0.42 percentage points, and the confidence intervals of several models overlap.
+    \item \textbf{Test set used for model selection.} The test images served as validation data for early stopping, restoration of the best weights, and learning-rate reduction in the CNN. This procedure can produce optimistic estimates of its performance \cite{cawley2010}. The classical models used fixed hyperparameters and were not exposed to this bias.
+    \item \textbf{No hyperparameter tuning.} The classical classifiers were not tuned, so their performance may be underestimated.
+    \item \textbf{Different training schedules.} The two ResNet50 configurations differ in more than augmentation (Section~\ref{sec:methods}).
+    \item \textbf{Incomplete metrics.} The AUC was computed only for the SVM on preprocessed images and for the invalid CNN run. Per-class metrics were recorded only for the SVM on preprocessed images.
+    \item \textbf{Single dataset.} Only one controlled grayscale dataset, restricted to at most 200 images per class, was evaluated. The generalization to other textures or acquisition conditions was not examined.
+\end{itemize}
+
+% =====================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+This study compared handcrafted-feature machine learning and transfer learning for the classification of six hot-rolled steel surface defect categories under a single experimental protocol. On the 240 test images, an SVM trained on LBP and GLCM features achieved an accuracy of 0.971 on raw images, and a ResNet50 with a frozen backbone achieved 0.988. The confidence intervals of these two models overlap, which prevents any claim of superiority. The preprocessing pipeline was associated with a lower SVM accuracy (0.942), and the effect of data augmentation could not be established because of an implementation fault, which was identified and documented.
+
+The contributions are a reproducible comparison pipeline, an explicit quantification of the uncertainty of small-test-set results, and the diagnosis of a practical augmentation pitfall. The conclusions remain limited by the single split, the small test set, and the use of the test set for model selection in the CNN.
+
+Future work should: (i) repeat the augmentation experiment after correcting the configuration and equalizing the training schedules; (ii) replace the single split by repeated stratified cross-validation with a separate validation set; (iii) test the differences between models with paired statistical tests; (iv) perform an ablation of each preprocessing step; (v) tune the hyperparameters of the classical models; and (vi) extend the evaluation to the Describable Textures Dataset and to other architectures.
+
+% =====================================================
+\begin{thebibliography}{99}
+
+\bibitem{haralick1973}
+R.~M. Haralick, K.~Shanmugam, and I.~Dinstein,
+``Textural features for image classification,''
+\emph{IEEE Transactions on Systems, Man, and Cybernetics}, vol.~SMC-3, no.~6, pp.~610--621, 1973.
+
+\bibitem{ojala2002}
+T.~Ojala, M.~Pietik{\"a}inen, and T.~M{\"a}enp{\"a}{\"a},
+``Multiresolution gray-scale and rotation invariant texture classification with local binary patterns,''
+\emph{IEEE Transactions on Pattern Analysis and Machine Intelligence}, vol.~24, no.~7, pp.~971--987, 2002.
+
+\bibitem{song2013}
+K.~Song and Y.~Yan,
+``A noise robust method based on completed local binary patterns for hot-rolled steel strip surface defects,''
+\emph{Applied Surface Science}, vol.~285, pp.~858--864, 2013.
+
+\bibitem{cortes1995}
+C.~Cortes and V.~Vapnik,
+``Support-vector networks,''
+\emph{Machine Learning}, vol.~20, no.~3, pp.~273--297, 1995.
+
+\bibitem{cover1967}
+T.~Cover and P.~Hart,
+``Nearest neighbor pattern classification,''
+\emph{IEEE Transactions on Information Theory}, vol.~13, no.~1, pp.~21--27, 1967.
+
+\bibitem{breiman2001}
+L.~Breiman,
+``Random forests,''
+\emph{Machine Learning}, vol.~45, no.~1, pp.~5--32, 2001.
+
+\bibitem{he2016}
+K.~He, X.~Zhang, S.~Ren, and J.~Sun,
+``Deep residual learning for image recognition,''
+in \emph{Proc.\ IEEE Conference on Computer Vision and Pattern Recognition (CVPR)}, 2016, pp.~770--778.
+
+\bibitem{deng2009}
+J.~Deng, W.~Dong, R.~Socher, L.-J. Li, K.~Li, and L.~Fei-Fei,
+``ImageNet: A large-scale hierarchical image database,''
+in \emph{Proc.\ IEEE Conference on Computer Vision and Pattern Recognition (CVPR)}, 2009, pp.~248--255.
+
+\bibitem{yosinski2014}
+J.~Yosinski, J.~Clune, Y.~Bengio, and H.~Lipson,
+``How transferable are features in deep neural networks?''
+in \emph{Advances in Neural Information Processing Systems 27}, 2014, pp.~3320--3328.
+
+\bibitem{shorten2019}
+C.~Shorten and T.~M. Khoshgoftaar,
+``A survey on image data augmentation for deep learning,''
+\emph{Journal of Big Data}, vol.~6, art.~60, 2019.
+
+\bibitem{wilson1927}
+E.~B. Wilson,
+``Probable inference, the law of succession, and statistical inference,''
+\emph{Journal of the American Statistical Association}, vol.~22, no.~158, pp.~209--212, 1927.
+
+\bibitem{cawley2010}
+G.~C. Cawley and N.~L.~C. Talbot,
+``On over-fitting in model selection and subsequent selection bias in performance evaluation,''
+\emph{Journal of Machine Learning Research}, vol.~11, pp.~2079--2107, 2010.
+
+\bibitem{cimpoi2014}
+M.~Cimpoi, S.~Maji, I.~Kokkinos, S.~Mohamed, and A.~Vedaldi,
+``Describing textures in the wild,''
+in \emph{Proc.\ IEEE Conference on Computer Vision and Pattern Recognition (CVPR)}, 2014, pp.~3606--3613.
+
+\bibitem{gonzalez2018}
+R.~C. Gonzalez and R.~E. Woods,
+\emph{Digital Image Processing}, 4th ed.
+New York, NY, USA: Pearson, 2018.
+
+\bibitem{kingma2015}
+D.~P. Kingma and J.~Ba,
+``Adam: A method for stochastic optimization,''
+in \emph{Proc.\ International Conference on Learning Representations (ICLR)}, 2015.
+
+\bibitem{fawcett2006}
+T.~Fawcett,
+``An introduction to ROC analysis,''
+\emph{Pattern Recognition Letters}, vol.~27, no.~8, pp.~861--874, 2006.
+
+\bibitem{abadi2016}
+M.~Abadi \emph{et al.},
+``TensorFlow: A system for large-scale machine learning,''
+in \emph{Proc.\ 12th USENIX Symposium on Operating Systems Design and Implementation (OSDI)}, 2016, pp.~265--283.
+
+\bibitem{pedregosa2011}
+F.~Pedregosa \emph{et al.},
+``Scikit-learn: Machine learning in {P}ython,''
+\emph{Journal of Machine Learning Research}, vol.~12, pp.~2825--2830, 2011.
+
+\bibitem{vanderwalt2014}
+S.~van~der Walt \emph{et al.},
+``scikit-image: Image processing in {P}ython,''
+\emph{PeerJ}, vol.~2, art.~e453, 2014.
+
+\end{thebibliography}
+
+% =====================================================
+\appendix
+\section{Experimental Configuration}
+\label{app:config}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lp{0.55\textwidth}}
+\toprule
+Parameter & Value \\
+\midrule
+Images per class (maximum) & 200 \\
+Image size (handcrafted features) & $128 \times 128$ \\
+Image size (ResNet50) & $224 \times 224 \times 3$ \\
+Train / test split & 960 / 240 (stratified, seed 42) \\
+LBP & uniform, $R=3$, $P=24$, 26 bins \\
+GLCM distances / angles & $\{1,3\}$ / $\{0^\circ,45^\circ,90^\circ,135^\circ\}$ \\
+GLCM properties & contrast, dissimilarity, homogeneity, energy, correlation \\
+Descriptor dimension & 66 \\
+SVM & RBF, $C=10$, \texttt{gamma='scale'}, standardized inputs \\
+k-NN & $k=5$, Euclidean \\
+RF & 200 trees \\
+ResNet50 head & GAP, Dense(256, ReLU), Dropout(0.4), Dense(6, softmax) \\
+Optimizer & Adam; $10^{-3}$ (Phase 1), $10^{-5}$ (Phase 2) \\
+Batch size & 32 \\
+Early stopping & monitor: validation accuracy, patience 5, restore best weights \\
+Learning-rate schedule & factor 0.5, patience 3, minimum $10^{-6}$ \\
+Software & TensorFlow 2.19.0, scikit-learn, scikit-image \\
+\bottomrule
+\end{tabular}
+\caption{Configuration of the experiments.}
+\label{tab:config}
+\end{table}
+
+\end{document}
+
